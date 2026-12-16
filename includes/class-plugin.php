@@ -8,7 +8,7 @@ final class Plugin {
 	public const FIELD_TYPE = 'elingfk_mobile';
 	public const PROOF_NAME = 'elingfk_mobile_proof';
 	private const HANDLE = 'elin-gf-kavenegar';
-	private const VERSION = '1.0.5';
+	private const VERSION = '1.0.7';
 	private const MIN_GF = '2.9';
 	private const VERIFY_FIRST = 'پیش از ثبت فرم، شماره موبایل خود را با کد پیامکی تأیید کنید.';
 	private static array $accepted = array();
@@ -31,6 +31,8 @@ final class Plugin {
 		add_action( 'wp_ajax_nopriv_elingfk_send', array( self::class, 'send' ) );
 		add_action( 'wp_ajax_elingfk_verify', array( self::class, 'verify' ) );
 		add_action( 'wp_ajax_nopriv_elingfk_verify', array( self::class, 'verify' ) );
+		add_action( 'wp_ajax_elingfk_nonce', array( self::class, 'nonce' ) );
+		add_action( 'wp_ajax_nopriv_elingfk_nonce', array( self::class, 'nonce' ) );
 	}
 
 	private static function has_gravity_forms(): bool {
@@ -74,7 +76,26 @@ final class Plugin {
 	}
 
 	public static function phone( $value ): string {
-		if ( ! is_string( $value ) || strlen( $value ) > 64 ) {
+		if ( ! is_string( $value ) || strlen( $value ) > 512 ) {
+			return '';
+		}
+		$value = trim( $value );
+		if ( '' !== $value && '{' === $value[0] ) {
+			$decoded = json_decode( $value, true );
+			if ( is_array( $decoded ) ) {
+				// Gravity Forms 3.2+ formatted phone fields store a JSON object.
+				foreach ( array( 'e164', 'formatted', 'national' ) as $part ) {
+					if ( isset( $decoded[ $part ] ) && is_string( $decoded[ $part ] ) ) {
+						$phone = self::phone( $decoded[ $part ] );
+						if ( '' !== $phone ) {
+							return $phone;
+						}
+					}
+				}
+			}
+			return '';
+		}
+		if ( strlen( $value ) > 64 ) {
 			return '';
 		}
 		$value = preg_replace( '/[\s\x{00A0}\x{200E}\x{200F}\x{202F}-]+/u', '', self::ascii_digits( $value ) );
@@ -165,6 +186,37 @@ final class Plugin {
 		return 'elingfk_' . $form_id . '_' . $field_id;
 	}
 
+	private static function form_field( int $form_id, int $field_id ): array {
+		$form = \GFAPI::get_form( $form_id );
+		$fields = $form ? self::fields( $form ) : array();
+		if ( 1 !== count( $fields ) || (int) $fields[0]->id !== $field_id
+			|| empty( $form['is_active'] ) || ! empty( $form['is_trash'] )
+			|| ( \GFCommon::form_requires_login( $form ) && ! is_user_logged_in() )
+			|| ( $fields[0]->links_existing_fields() && ! $fields[0]->sources( $form ) ) ) {
+			return array();
+		}
+		return array( $form, $fields[0] );
+	}
+
+	/**
+	 * Issue a fresh nonce. The form page can be cached, so the nonce rendered
+	 * in its HTML may be older than the WordPress nonce lifetime.
+	 */
+	public static function nonce(): void {
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
+			self::error( 'درخواست معتبر نیست.', 405 );
+		}
+		$form_id = (int) self::post( 'form_id' );
+		$field_id = (int) self::post( 'field_id' );
+		if ( $form_id < 1 || $field_id < 1 || ! self::form_field( $form_id, $field_id ) ) {
+			self::error( 'تأیید پیامکی برای این فرم در دسترس نیست.', 403 );
+		}
+		nocache_headers();
+		wp_send_json_success( array(
+			'nonce' => wp_create_nonce( self::nonce_action( $form_id, $field_id ) ),
+		) );
+	}
+
 	private static function ajax_context(): array {
 		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
 			self::error( 'درخواست معتبر نیست.', 405 );
@@ -174,14 +226,9 @@ final class Plugin {
 		if ( $form_id < 1 || $field_id < 1 || ! wp_verify_nonce(
 			self::post( 'nonce' ), self::nonce_action( $form_id, $field_id )
 		) ) {
-			self::error( 'صفحه را تازه‌سازی کنید و دوباره تلاش کنید.', 403 );
+			self::error( 'صفحه را تازه‌سازی کنید و دوباره تلاش کنید.', 403, 0, 'invalid_nonce' );
 		}
-		$form = \GFAPI::get_form( $form_id );
-		$fields = $form ? self::fields( $form ) : array();
-		if ( 1 !== count( $fields ) || (int) $fields[0]->id !== $field_id
-			|| empty( $form['is_active'] ) || ! empty( $form['is_trash'] )
-			|| ( \GFCommon::form_requires_login( $form ) && ! is_user_logged_in() )
-			|| ( $fields[0]->links_existing_fields() && ! $fields[0]->sources( $form ) ) ) {
+		if ( ! self::form_field( $form_id, $field_id ) ) {
 			self::error( 'تأیید پیامکی برای این فرم در دسترس نیست.', 403 );
 		}
 		$phone = self::phone( self::post( 'phone' ) );
@@ -191,11 +238,15 @@ final class Plugin {
 		return array( $phone, Store::scope( $form_id, $field_id, $phone ) );
 	}
 
-	private static function error( string $message, int $status, int $retry = 0 ): void {
+	private static function error( string $message, int $status, int $retry = 0, string $code = '' ): void {
 		if ( $retry > 0 ) {
 			header( 'Retry-After: ' . $retry, true );
 		}
-		wp_send_json_error( array( 'message' => $message, 'retry' => $retry ), $status );
+		$data = array( 'message' => $message, 'retry' => $retry );
+		if ( '' !== $code ) {
+			$data['code'] = $code;
+		}
+		wp_send_json_error( $data, $status );
 	}
 
 	public static function send(): void {

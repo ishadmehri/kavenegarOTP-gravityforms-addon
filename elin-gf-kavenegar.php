@@ -2,7 +2,7 @@
 /**
  * Plugin Name: kavenegarOTP-gravityforms-addon
  * Description: تأیید شماره موبایل ایران داخل فرم گرویتی‌فرمز با کد پیامکی کاوه‌نگار.
- * Version: 1.0.5
+ * Version: 1.0.7
  * Requires at least: 6.5
  * Requires PHP: 7.4
  * Author: Iman Shadmehri
