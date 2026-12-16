@@ -7,6 +7,7 @@ defined( 'ABSPATH' ) || exit;
 final class Mobile_Field extends \GF_Field {
 	public $type = Plugin::FIELD_TYPE;
 	public $isRequired = true;
+	public $duplicatable = false;
 	public $elingfkButtonColor = 'default';
 	public $elingfkPhoneSource = '';
 	public $elingfkNameSource = '';
@@ -154,12 +155,22 @@ final class Mobile_Field extends \GF_Field {
 		return 1 === count( $candidates ) ? $candidates[0] : null;
 	}
 
-	public function sources( array $form ): array {
+	public function source_fields( array $form ): array {
 		$phone = $this->source_field( $form, $this->elingfkPhoneSource, 'phone', array( 'شمارهتماس', 'شمارههمراه', 'شمارهموبایل', 'تلفنهمراه', 'موبایل' ) );
 		$name = $this->source_field( $form, $this->elingfkNameSource, 'name', array( 'نامونامخانوادگی', 'نامکامل', 'ناموفامیل' ) );
 		if ( ! $phone || ! $name || (int) $phone->id === (int) $name->id ) {
 			return array();
 		}
+		return array( 'phone' => $phone, 'name' => $name );
+	}
+
+	public function sources( array $form ): array {
+		$resolved = $this->source_fields( $form );
+		if ( ! $resolved ) {
+			return array();
+		}
+		$phone = $resolved['phone'];
+		$name = $resolved['name'];
 		$name_inputs = array( 'input_' . $name->id );
 		if ( 'name' === $name->type && 'simple' !== $name->nameFormat ) {
 			$name_inputs = array();
@@ -233,7 +244,10 @@ final class Mobile_Field extends \GF_Field {
 		}
 		if ( $this->is_form_editor() ) {
 			if ( $this->links_existing_fields() ) {
-				return '<div class="ginput_container"><input type="text" inputmode="numeric" placeholder="کد شش‌رقمی پیامک" disabled></div>';
+				$note = $this->sources( $form )
+					? ''
+					: '<p class="description">برای فعال‌شدن، فیلدهای نام و شماره تماس را در تنظیمات همین فیلد مشخص کنید.</p>';
+				return '<div class="ginput_container"><input type="text" inputmode="numeric" placeholder="کد شش‌رقمی پیامک" disabled>' . $note . '</div>';
 			}
 			return '<div class="ginput_container"><input type="tel" placeholder="09123456789" dir="ltr" disabled></div>';
 		}
@@ -242,9 +256,11 @@ final class Mobile_Field extends \GF_Field {
 		if ( $linked && ! $sources ) {
 			return '';
 		}
-		$verified = (string) $form_id === Plugin::post( 'gform_submit' ) && Plugin::verified( $form, $this );
-		$status_id = $input_id . '_otp_status';
-		$code_id = $input_id . '_otp_code';
+		$verified = (string) $form_id === Plugin::post( 'gform_submit', 32 ) && Plugin::verified( $form, $this );
+		$instance = isset( $form['page_instance'] ) ? (int) $form['page_instance'] : 0;
+		$suffix = $instance > 0 ? '_' . $instance : '';
+		$status_id = $input_id . '_otp_status' . $suffix;
+		$code_id = $input_id . '_otp_code' . $suffix;
 		$description_id = empty( $this->description ) ? '' : " gfield_description_{$form_id}_{$field_id}";
 		$validation_id = $this->failed_validation ? " validation_message_{$form_id}_{$field_id}" : '';
 		$button_style = $this->button_style();
@@ -252,7 +268,7 @@ final class Mobile_Field extends \GF_Field {
 		?>
 		<div class="ginput_container elingfk<?php echo $button_style ? ' elingfk--custom-color' : ''; ?>" dir="rtl"
 			<?php if ( $linked ) : ?>
-				hidden data-phone-input="<?php echo esc_attr( $sources['phone'] ); ?>"
+				<?php echo $verified ? '' : 'hidden '; ?>data-phone-input="<?php echo esc_attr( $sources['phone'] ); ?>"
 				data-name-inputs="<?php echo esc_attr( implode( ',', $sources['name'] ) ); ?>"
 			<?php endif; ?>
 			<?php if ( $button_style ) : ?>
@@ -260,6 +276,7 @@ final class Mobile_Field extends \GF_Field {
 			<?php endif; ?>
 			data-elingfk-form="<?php echo esc_attr( $form_id ); ?>"
 			data-field="<?php echo esc_attr( $field_id ); ?>"
+			data-status-id="<?php echo esc_attr( $status_id ); ?>"
 			data-nonce="<?php echo esc_attr( wp_create_nonce( Plugin::nonce_action( $form_id, $field_id ) ) ); ?>"
 			data-endpoint="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>"
 			data-verified="<?php echo $verified ? '1' : '0'; ?>">
@@ -280,7 +297,7 @@ final class Mobile_Field extends \GF_Field {
 					</div>
 				</div>
 			</template>
-			<p id="<?php echo esc_attr( $status_id ); ?>" class="elingfk__status" role="status" tabindex="-1"><?php echo $verified ? 'شماره موبایل تأیید شد.' : ''; ?></p>
+			<div id="<?php echo esc_attr( $status_id ); ?>" class="elingfk__status<?php echo $verified ? ' elingfk__status--visible' : ''; ?>" role="status" aria-live="polite" tabindex="-1"><?php echo $verified ? 'شماره موبایل تأیید شد.' : ''; ?></div>
 			<noscript>برای دریافت و تأیید کد پیامکی، جاوااسکریپت مرورگر را فعال کنید.</noscript>
 		</div>
 		<?php

@@ -22,25 +22,29 @@
     filter: brightness(0.92);
 }
 
+.gform_wrapper form .elingfk--busy {
+    opacity: 0.7;
+    cursor: wait;
+}
+
 .elingfk__code {
     margin-block-start: 0.75rem;
 }
 
 .elingfk__status {
     margin: 0;
+    display: none;
 }
 
+.elingfk__status.elingfk__status--visible,
 .elingfk__status:not(:empty) {
-    display: block;
+    display: block !important;
     margin-block: 0.5rem 0;
 }
 
 .elingfk[hidden],
 .elingfk .elingfk__code[hidden],
-.elingfk .elingfk__send,
-.elingfk .elingfk__verify,
-.gfield:not(.gfield_error):has(.elingfk[data-phone-input][hidden]),
-.gfield:not(.gfield_error):has(.elingfk[data-phone-input]):not(:has(.elingfk__code, .elingfk__status:not(:empty))) {
+.gfield.elingfk-field--hidden:not(.gfield_error) {
     display: none !important;
 }
 

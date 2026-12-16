@@ -26,7 +26,7 @@ final class Settings {
 	}
 
 	public static function template_valid( string $name ): bool {
-		return (bool) preg_match( '/\A[a-zA-Z0-9-]{1,100}\z/', $name );
+		return (bool) preg_match( '/\A[a-zA-Z0-9_-]{1,100}\z/', $name );
 	}
 
 	private static function key_valid( string $key ): bool {
@@ -52,7 +52,7 @@ final class Settings {
 		$key = is_string( $input['key'] ?? null ) ? trim( $input['key'] ) : '';
 
 		if ( '' !== $template && ! self::template_valid( $template ) ) {
-			add_settings_error( self::OPTION, 'template', 'نام الگو را با حروف انگلیسی، عدد یا خط تیره و بدون فاصله وارد کنید.' );
+			add_settings_error( self::OPTION, 'template', 'نام الگو را با حروف انگلیسی، عدد، خط تیره یا زیرخط و بدون فاصله وارد کنید.' );
 			return $old;
 		}
 		if ( ! defined( 'ELINGFK_KAVENEGAR_API_KEY' ) && '' !== $key && ! self::key_valid( $key ) ) {
@@ -80,11 +80,18 @@ final class Settings {
 			<?php settings_errors( self::OPTION ); ?>
 			<?php $error = get_transient( self::SEND_ERROR ); ?>
 			<?php if ( false !== $error ) : ?>
-				<p><?php
-				echo (int) $error
-					? 'آخرین درخواست ناموفق پیامک، کد پاسخ ' . esc_html( (string) $error ) . ' داشت.'
+				<?php
+				$error_status = is_array( $error ) ? (int) ( $error['status'] ?? 0 ) : (int) $error;
+				$error_message = is_array( $error ) && is_string( $error['message'] ?? null ) ? $error['message'] : '';
+				?>
+				<div class="notice notice-warning inline"><p><?php
+				echo $error_status
+					? 'آخرین درخواست ناموفق پیامک، کد پاسخ ' . esc_html( (string) $error_status ) . ' داشت.'
 					: 'آخرین درخواست پیامک به کاوه‌نگار پاسخ HTTP قابل خواندن نداشت.';
-				?></p>
+				if ( '' !== $error_message ) {
+					echo ' <code dir="ltr">' . esc_html( $error_message ) . '</code>';
+				}
+				?></p></div>
 			<?php endif; ?>
 			<form action="options.php" method="post">
 				<?php settings_fields( self::GROUP ); ?>

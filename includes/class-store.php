@@ -6,9 +6,47 @@ defined( 'ABSPATH' ) || exit;
 
 final class Store {
 	public const CLEANUP_HOOK = 'elingfk_cleanup';
+	public const DB_VERSION_OPTION = 'elingfk_db_version';
+	private const DB_VERSION = '1';
 	public const CODE_TTL = 300;
 	public const PROOF_TTL = 1800;
 	public const ATTEMPTS = 5;
+	private static bool $ensured = false;
+
+	public static function activate( $network_wide = false ): void {
+		if ( is_multisite() && $network_wide ) {
+			foreach ( get_sites( array( 'fields' => 'ids', 'number' => 0 ) ) as $site_id ) {
+				switch_to_blog( (int) $site_id );
+				self::install();
+				restore_current_blog();
+			}
+			return;
+		}
+		self::install();
+	}
+
+	public static function maybe_upgrade(): void {
+		if ( get_option( self::DB_VERSION_OPTION ) !== self::DB_VERSION ) {
+			self::install();
+		} elseif ( ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
+			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::CLEANUP_HOOK );
+		}
+	}
+
+	public static function ensure_tables(): void {
+		if ( self::$ensured ) {
+			return;
+		}
+		self::$ensured = true;
+		global $wpdb;
+		$challenges = self::table( 'challenges' );
+		$limits = self::table( 'limits' );
+		$has_challenges = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $challenges ) ) === $challenges;
+		$has_limits = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $limits ) ) === $limits;
+		if ( ! $has_challenges || ! $has_limits ) {
+			self::install();
+		}
+	}
 
 	public static function install(): void {
 		global $wpdb;
@@ -36,6 +74,9 @@ final class Store {
 			KEY expires_at (expires_at)
 		) $charset;" );
 
+		update_option( self::DB_VERSION_OPTION, self::DB_VERSION, false );
+		self::$ensured = true;
+
 		if ( ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
 			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::CLEANUP_HOOK );
 		}
@@ -62,9 +103,31 @@ final class Store {
 		return self::digest( 'scope', "$form_id:$field_id:$phone" );
 	}
 
-	/** Reserve a slot atomically. Returns 0 on success and a wait time when limited. */
+	/** Check whether a bucket is currently exhausted without mutating it. Returns 0 if available, >0 wait seconds if limited, or -1 on DB error. */
+	public static function wait_time( string $bucket, int $maximum ): int {
+		global $wpdb;
+		self::ensure_tables();
+		$table = self::table( 'limits' );
+		$key = self::digest( 'rate', $bucket );
+		$now = time();
+
+		$row = $wpdb->get_row( $wpdb->prepare(
+			"SELECT expires_at, hits FROM $table WHERE limit_key = %s",
+			$key
+		) );
+		if ( null === $row && '' !== $wpdb->last_error ) {
+			return -1;
+		}
+		if ( ! $row || (int) $row->expires_at <= $now || (int) $row->hits < $maximum ) {
+			return 0;
+		}
+		return max( 1, (int) $row->expires_at - $now );
+	}
+
+	/** Reserve a slot atomically. Returns 0 on success, >0 wait time when limited, or -1 on DB error. */
 	public static function reserve( string $bucket, int $maximum, int $duration ): int {
 		global $wpdb;
+		self::ensure_tables();
 		$table = self::table( 'limits' );
 		$key = self::digest( 'rate', $bucket );
 		$now = time();
@@ -74,6 +137,9 @@ final class Store {
 			"INSERT IGNORE INTO $table (limit_key, expires_at, hits) VALUES (%s, %d, 1)",
 			$key, $expires
 		) );
+		if ( false === $inserted ) {
+			return -1;
+		}
 		if ( 1 === $inserted ) {
 			return 0;
 		}
@@ -84,15 +150,33 @@ final class Store {
 			WHERE limit_key = %s AND (expires_at <= %d OR hits < %d)",
 			$now, $now, $expires, $key, $now, $maximum
 		) );
+		if ( false === $updated ) {
+			return -1;
+		}
 		if ( 1 === $updated ) {
 			return 0;
 		}
 		$until = $wpdb->get_var( $wpdb->prepare( "SELECT expires_at FROM $table WHERE limit_key = %s", $key ) );
+		if ( null === $until && '' !== $wpdb->last_error ) {
+			return -1;
+		}
 		return $until ? max( 1, (int) $until - $now ) : 60;
+	}
+
+	/** Release one reserved slot (e.g. when a later bucket or upstream gateway fails). */
+	public static function release( string $bucket ): void {
+		global $wpdb;
+		$table = self::table( 'limits' );
+		$key = self::digest( 'rate', $bucket );
+		$wpdb->query( $wpdb->prepare(
+			"UPDATE $table SET hits = hits - 1 WHERE limit_key = %s AND hits > 0",
+			$key
+		) );
 	}
 
 	public static function create( string $scope, string $code ): string {
 		global $wpdb;
+		self::ensure_tables();
 		$token = bin2hex( random_bytes( 32 ) );
 		$inserted = $wpdb->insert(
 			self::table( 'challenges' ),
