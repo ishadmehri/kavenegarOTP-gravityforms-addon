@@ -32,22 +32,11 @@
 }
 
 .elingfk__status {
-    margin: 0;
-    display: none;
-}
-
-.elingfk__status.elingfk__status--visible,
-.elingfk__status:not(:empty) {
-    display: block !important;
-    margin-block: 0.5rem 0;
+    display: none !important;
 }
 
 .elingfk[hidden],
 .elingfk .elingfk__code[hidden],
 .gfield.elingfk-field--hidden:not(.gfield_error) {
     display: none !important;
-}
-
-.elingfk[data-verified="1"] .elingfk__status {
-    font-weight: 600;
 }

@@ -131,16 +131,12 @@
 
     function syncVisibility(widget, ui) {
         const hasCode = Boolean(ui.codeRow && !ui.codeRow.hidden);
-        const hasStatus = Boolean(ui.status.textContent.trim());
-        const isVerified = widget.dataset.verified === '1' || Boolean(ui.proof?.value);
-        ui.status.classList.toggle('elingfk__status--visible', hasStatus);
 
         if (widget.dataset.phoneInput) {
-            const visible = hasCode || hasStatus || isVerified;
-            widget.hidden = !visible;
+            widget.hidden = !hasCode;
             const gfield = widget.closest('.gfield');
             if (gfield) {
-                gfield.classList.toggle('elingfk-field--hidden', !visible);
+                gfield.classList.toggle('elingfk-field--hidden', !hasCode);
             }
         }
     }

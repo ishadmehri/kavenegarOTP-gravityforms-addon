@@ -8,7 +8,7 @@ final class Plugin {
 	public const FIELD_TYPE = 'elingfk_mobile';
 	public const PROOF_NAME = 'elingfk_mobile_proof';
 	private const HANDLE = 'elin-gf-kavenegar';
-	private const VERSION = '1.0.9';
+	private const VERSION = '1.0.10';
 	private const MIN_GF = '2.9';
 	private const VERIFY_FIRST = 'پیش از ثبت فرم، شماره موبایل خود را با کد پیامکی تأیید کنید.';
 	private static array $accepted = array();
