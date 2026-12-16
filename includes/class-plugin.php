@@ -8,7 +8,7 @@ final class Plugin {
 	public const FIELD_TYPE = 'elingfk_mobile';
 	public const PROOF_NAME = 'elingfk_mobile_proof';
 	private const HANDLE = 'elin-gf-kavenegar';
-	private const VERSION = '1.0.8';
+	private const VERSION = '1.0.9';
 	private const MIN_GF = '2.9';
 	private const VERIFY_FIRST = 'پیش از ثبت فرم، شماره موبایل خود را با کد پیامکی تأیید کنید.';
 	private static array $accepted = array();
@@ -136,12 +136,15 @@ final class Plugin {
 	}
 
 	private static function is_hidden( array $form, Mobile_Field $field ): bool {
-		if ( \GFFormDisplay::is_field_hidden( $form, $field, array() ) ) {
+		if ( ! method_exists( '\GFFormsModel', 'is_field_hidden' ) ) {
+			return false;
+		}
+		if ( \GFFormsModel::is_field_hidden( $form, $field, array() ) ) {
 			return true;
 		}
 		if ( $field->links_existing_fields() ) {
 			foreach ( $field->source_fields( $form ) as $source_field ) {
-				if ( \GFFormDisplay::is_field_hidden( $form, $source_field, array() ) ) {
+				if ( \GFFormsModel::is_field_hidden( $form, $source_field, array() ) ) {
 					return true;
 				}
 			}
@@ -185,7 +188,7 @@ final class Plugin {
 		if ( 0 !== $target && ( $target < $source || $source !== $page ) ) {
 			return $result;
 		}
-		if ( 1 === count( $fields ) && ( self::is_hidden( $form, $field ) || self::verified( $form, $field ) ) ) {
+		if ( 1 === count( $fields ) && ( self::verified( $form, $field ) || self::is_hidden( $form, $field ) ) ) {
 			return $result;
 		}
 

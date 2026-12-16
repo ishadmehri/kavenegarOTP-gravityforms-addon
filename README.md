@@ -9,7 +9,7 @@
 ### ۱. نصب در وردپرس
 
 1. وردپرس **۶٫۵**، PHP **۷٫۴** و گرویتی‌فرمز **۲٫۹** یا نسخه‌های بالاتر را آماده کنید.
-2. در صفحهٔ [آخرین انتشار](https://github.com/ishadmehri/kavenegarOTP-gravityforms-addon/releases/latest)، از بخش **Assets** فایل `kavenegarOTP-gravityforms-addon-1.0.8.zip` را بگیرید.
+2. در صفحهٔ [آخرین انتشار](https://github.com/ishadmehri/kavenegarOTP-gravityforms-addon/releases/latest)، از بخش **Assets** فایل `kavenegarOTP-gravityforms-addon-1.0.9.zip` را بگیرید.
 3. در پیشخوان وردپرس به **افزونه‌ها ← افزودن افزونه ← بارگذاری افزونه** بروید، فایل ZIP را انتخاب کنید و افزونه را فعال کنید. برای به‌روزرسانی، اگر وردپرس گزینهٔ جایگزینی نسخهٔ نصب‌شده را نشان داد، آن را انتخاب کنید.
 
 ### ۲. تنظیم کاوه‌نگار
