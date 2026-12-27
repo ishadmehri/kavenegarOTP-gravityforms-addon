@@ -8,7 +8,7 @@ final class Plugin {
 	public const FIELD_TYPE = 'elingfk_mobile';
 	public const PROOF_NAME = 'elingfk_mobile_proof';
 	private const HANDLE = 'elin-gf-kavenegar';
-	private const VERSION = '1.0.10';
+	private const VERSION = '1.0.11';
 	private const MIN_GF = '2.9';
 	private const VERIFY_FIRST = 'پیش از ثبت فرم، شماره موبایل خود را با کد پیامکی تأیید کنید.';
 	private static array $accepted = array();
@@ -286,14 +286,14 @@ final class Plugin {
 		if ( $form_id < 1 || $field_id < 1 || ! wp_verify_nonce(
 			self::post( 'nonce' ), self::nonce_action( $form_id, $field_id )
 		) ) {
-			self::error( 'صفحه را تازه‌سازی کنید و دوباره تلاش کنید.', 403, 0, 'invalid_nonce' );
+			self::error( 'صفحه را تازه‌سازی کنید.', 403, 0, 'invalid_nonce' );
 		}
 		if ( ! self::form_field( $form_id, $field_id ) ) {
 			self::error( 'تأیید پیامکی برای این فرم در دسترس نیست.', 403 );
 		}
 		$phone = self::phone( self::post( 'phone' ) );
 		if ( '' === $phone ) {
-			self::error( 'شماره موبایل ایران را وارد کنید.', 422 );
+			self::error( 'شماره موبایل معتبر وارد کنید.', 422 );
 		}
 		return array( $phone, Store::scope( $form_id, $field_id, $phone ) );
 	}
@@ -352,7 +352,7 @@ final class Plugin {
 		list( $phone, $scope ) = self::ajax_context();
 		$credentials = Settings::credentials();
 		if ( ! $credentials ) {
-			self::error( 'ارسال پیامک فعلاً در دسترس نیست. با مدیر سایت تماس بگیرید.', 200 );
+			self::error( 'سرویس پیامک فعال نیست.', 200 );
 		}
 		$address = inet_pton( self::client_ip() );
 		$network = bin2hex( is_string( $address ) && strlen( $address ) === 16 ? substr( $address, 0, 8 ) : ( is_string( $address ) ? $address : "\0\0\0\0" ) );
@@ -365,10 +365,10 @@ final class Plugin {
 		foreach ( $buckets as $bucket ) {
 			$wait = Store::wait_time( $bucket[0], $bucket[1] );
 			if ( $wait < 0 ) {
-				self::error( 'آماده‌سازی کد ممکن نشد. کمی بعد دوباره تلاش کنید.', 200 );
+				self::error( 'خطا در آماده‌سازی کد؛ دوباره تلاش کنید.', 200 );
 			}
 			if ( $wait > 0 ) {
-				self::error( 'به محدودیت ارسال پیامک رسیده‌اید. کمی صبر کنید و دوباره تلاش کنید.', 429, $wait );
+				self::error( 'محدودیت ارسال؛ کمی بعد تلاش کنید.', 429, $wait );
 			}
 		}
 		$reserved = array();
@@ -378,13 +378,13 @@ final class Plugin {
 				foreach ( $reserved as $key ) {
 					Store::release( $key );
 				}
-				self::error( 'آماده‌سازی کد ممکن نشد. کمی بعد دوباره تلاش کنید.', 200 );
+				self::error( 'خطا در آماده‌سازی کد؛ دوباره تلاش کنید.', 200 );
 			}
 			if ( $retry > 0 ) {
 				foreach ( $reserved as $key ) {
 					Store::release( $key );
 				}
-				self::error( 'به محدودیت ارسال پیامک رسیده‌اید. کمی صبر کنید و دوباره تلاش کنید.', 429, $retry );
+				self::error( 'محدودیت ارسال؛ کمی بعد تلاش کنید.', 429, $retry );
 			}
 			$reserved[] = $bucket[0];
 		}
@@ -395,11 +395,11 @@ final class Plugin {
 			foreach ( $reserved as $key ) {
 				Store::release( $key );
 			}
-			self::error( 'آماده‌سازی کد ممکن نشد. کمی بعد دوباره تلاش کنید.', 200 );
+			self::error( 'خطا در آماده‌سازی کد؛ دوباره تلاش کنید.', 200 );
 		}
 
 		list( $api_key, $template ) = $credentials;
-		$response = wp_safe_remote_post(
+		$response = wp_remote_post(
 			'https://api.kavenegar.com/v1/' . rawurlencode( $api_key ) . '/verify/lookup.json',
 			array(
 				'timeout'             => 12,
@@ -433,13 +433,13 @@ final class Plugin {
 				),
 				DAY_IN_SECONDS
 			);
-			self::error( 'ارسال کد ممکن نشد. یک دقیقه دیگر دوباره تلاش کنید.', 200, MINUTE_IN_SECONDS );
+			self::error( 'ارسال پیامک ناموفق بود؛ یک دقیقه بعد تلاش کنید.', 200, MINUTE_IN_SECONDS );
 		}
 		delete_transient( Settings::SEND_ERROR );
 		Store::discard( $scope, self::post( 'challenge' ) );
 		wp_send_json_success( array(
 			'challenge' => $token,
-			'message'   => 'کد پیامک شد. کد شش‌رقمی را وارد کنید.',
+			'message'   => 'کد پیامک شد؛ کد را وارد و «ارسال» را بزنید.',
 			'retry'     => MINUTE_IN_SECONDS,
 		) );
 	}
@@ -449,11 +449,11 @@ final class Plugin {
 		$token = self::post( 'challenge' );
 		$code = trim( self::ascii_digits( self::post( 'code' ) ) );
 		if ( ! Store::valid_token( $token ) || ! preg_match( '/\A[0-9]{6}\z/', $code ) ) {
-			self::error( 'کد شش‌رقمی پیامک را وارد کنید.', 422 );
+			self::error( 'کد ۶ رقمی را وارد کنید.', 422 );
 		}
 		if ( ! Store::confirm( $scope, $token, $code ) ) {
-			self::error( 'کد معتبر نیست، منقضی شده یا تعداد تلاش‌ها به سقف رسیده است. در صورت نیاز کد جدید بگیرید.', 422 );
+			self::error( 'کد اشتباه یا منقضی است.', 422 );
 		}
-		wp_send_json_success( array( 'message' => 'شماره موبایل تأیید شد.' ) );
+		wp_send_json_success( array( 'message' => 'شماره تأیید شد.' ) );
 	}
 }

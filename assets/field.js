@@ -2,6 +2,7 @@
     'use strict';
 
     const records = new WeakMap();
+    const buttonLabels = new WeakMap();
     const cooldowns = new Map();
     const digits = new Intl.NumberFormat('fa-IR', { useGrouping: false });
     const forwardButton = [
@@ -24,7 +25,12 @@
                 until: 0,
                 revision: 0,
                 lastPhone: null,
-                controller: null
+                controller: null,
+                nonceFresh: false,
+                noncePromise: null,
+                noncePrewarmed: false,
+                suppressReplayUntil: 0,
+                busyButton: null
             });
         }
         return records.get(widget);
@@ -131,18 +137,29 @@
 
     function syncVisibility(widget, ui) {
         const hasCode = Boolean(ui.codeRow && !ui.codeRow.hidden);
+        const hasStatus = Boolean(ui.status?.textContent?.trim());
+        const isVerified = widget.dataset.verified === '1';
+        const visible = hasCode || hasStatus || isVerified;
+
+        if (ui.status) {
+            ui.status.classList.toggle('elingfk__status--visible', hasStatus);
+        }
 
         if (widget.dataset.phoneInput) {
-            widget.hidden = !hasCode;
+            widget.hidden = !visible;
             const gfield = widget.closest('.gfield');
             if (gfield) {
-                gfield.classList.toggle('elingfk-field--hidden', !hasCode);
+                gfield.classList.toggle('elingfk-field--hidden', !visible);
             }
         }
     }
 
-    function setStatus(widget, ui, text) {
+    function setStatus(widget, ui, text, isError = false) {
+        if (!ui.status) {
+            return;
+        }
         ui.status.textContent = text;
+        ui.status.classList.toggle('elingfk__status--error', Boolean(isError));
         syncVisibility(widget, ui);
     }
 
@@ -175,13 +192,45 @@
         }
     }
 
-    function setBusy(widget, record, busy) {
+    function setBusy(widget, record, busy, intent) {
         record.busy = busy;
         widget.setAttribute('aria-busy', busy ? 'true' : 'false');
-        const button = primaryButton(widget);
-        if (button) {
-            button.classList.toggle('elingfk--busy', busy);
-            button.setAttribute('aria-busy', busy ? 'true' : 'false');
+        const button = busy ? primaryButton(widget) : (record.busyButton || primaryButton(widget));
+        if (!button) {
+            if (!busy) {
+                record.busyButton = null;
+            }
+            return;
+        }
+        const isInput = button.tagName === 'INPUT';
+        if (busy) {
+            record.busyButton = button;
+            if (!buttonLabels.has(button)) {
+                buttonLabels.set(button, isInput ? button.value : button.textContent);
+            }
+            button.disabled = true;
+            button.classList.add('elingfk--busy');
+            button.setAttribute('aria-busy', 'true');
+            const label = intent === 'verify' ? 'در حال بررسی…' : 'در حال ارسال کد…';
+            if (isInput) {
+                button.value = label;
+            } else {
+                button.textContent = label;
+            }
+            return;
+        }
+        record.busyButton = null;
+        button.disabled = false;
+        button.classList.remove('elingfk--busy');
+        button.removeAttribute('aria-busy');
+        if (buttonLabels.has(button)) {
+            const original = buttonLabels.get(button);
+            buttonLabels.delete(button);
+            if (isInput) {
+                button.value = original;
+            } else {
+                button.textContent = original;
+            }
         }
     }
 
@@ -262,11 +311,26 @@
                 throw new Error(payload.data.message);
             }
             if (response.status === 400 && payload === 0) {
-                throw new Error('سرویس تأیید پیامکی روی سرور فعال نیست. با مدیر سایت تماس بگیرید.');
+                throw new Error('سرویس پیامک فعال نیست.');
             }
-            throw new Error('صفحه را تازه‌سازی کنید و دوباره تلاش کنید.');
+            throw new Error('صفحه را تازه‌سازی کنید.');
         }
         widget.dataset.nonce = payload.data.nonce;
+        state(widget).nonceFresh = true;
+    }
+
+    function prewarmNonce(widget) {
+        const record = state(widget);
+        if (record.nonceFresh || record.noncePromise || !widget.isConnected || !widget.dataset.endpoint) {
+            return;
+        }
+        record.noncePromise = refreshNonce(widget)
+            .catch(() => {
+                // Keep any cached nonce; perform() will refresh on 403 if needed.
+            })
+            .finally(() => {
+                record.noncePromise = null;
+            });
     }
 
     async function perform(widget, ui, record, intent) {
@@ -278,8 +342,8 @@
         const controller = new AbortController();
         record.controller = controller;
 
-        setBusy(widget, record, true);
-        setStatus(widget, ui, intent === 'send' ? 'در حال ارسال کد…' : 'در حال بررسی کد…');
+        setBusy(widget, record, true, intent);
+        setStatus(widget, ui, intent === 'send' ? 'در حال ارسال کد…' : 'در حال بررسی…');
 
         try {
             const sendRequest = () => {
@@ -296,6 +360,13 @@
                 }
                 return postAjax(widget.dataset.endpoint, body, 20000, controller.signal);
             };
+
+            if (record.noncePromise) {
+                await record.noncePromise.catch(() => {});
+                if (stale(widget, ui, record, normalized, revision)) {
+                    return false;
+                }
+            }
 
             if (!widget.dataset.nonce) {
                 await refreshNonce(widget, controller.signal);
@@ -330,9 +401,11 @@
             }
             if (!response.ok || !payload?.success) {
                 const fallbackMessage = response.status === 400 && payload === 0
-                    ? 'سرویس تأیید پیامکی روی سرور فعال نیست. با مدیر سایت تماس بگیرید.'
-                    : 'درخواست انجام نشد. دوباره تلاش کنید.';
-                setStatus(widget, ui, payload?.data?.message || fallbackMessage);
+                    ? 'سرویس پیامک فعال نیست.'
+                    : (intent === 'send'
+                        ? 'ارسال پیامک ناموفق بود؛ یک دقیقه بعد تلاش کنید.'
+                        : 'خطا در ارتباط؛ دوباره تلاش کنید.');
+                setStatus(widget, ui, payload?.data?.message || fallbackMessage, true);
                 if (intent === 'verify') {
                     ui.code?.focus();
                 }
@@ -341,14 +414,14 @@
             if (intent === 'send') {
                 widget.dataset.verified = '0';
                 record.challenge = payload.data.challenge;
-                setStatus(widget, ui, 'کد پیامک شد. کد را وارد کنید و دوباره همان دکمهٔ فرم را بزنید.');
+                setStatus(widget, ui, 'کد پیامک شد؛ کد را وارد و «ارسال» را بزنید.');
                 showCode(widget, ui);
                 return false;
             }
             ui.proof.value = record.challenge;
             hideCode(widget, ui);
             widget.dataset.verified = '1';
-            setStatus(widget, ui, payload.data.message);
+            setStatus(widget, ui, payload.data.message || 'شماره تأیید شد.');
             const ready = syncLinked(widget, ui);
             updateActionColor(widget, ui, ready);
             return ready;
@@ -356,8 +429,8 @@
             if (!stale(widget, ui, record, normalized, revision)) {
                 const message = error instanceof Error && error.name !== 'AbortError' && error.name !== 'TypeError' && error.message
                     ? error.message
-                    : 'ارتباط با سایت برقرار نشد. دوباره تلاش کنید.';
-                setStatus(widget, ui, message);
+                    : 'خطا در ارتباط؛ دوباره تلاش کنید.';
+                setStatus(widget, ui, message, true);
             }
             return false;
         } finally {
@@ -373,29 +446,53 @@
         if (record.busy) {
             return false;
         }
-        if (record.challenge && ui.code?.value.trim()) {
+        const rawCode = ui.code?.value.trim() || '';
+        const normalizedCode = rawCode.replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0) & 15));
+        if (record.challenge && rawCode) {
+            if (!/^[0-9]{6}$/.test(normalizedCode)) {
+                setStatus(widget, ui, 'کد ۶ رقمی را وارد کنید.', true);
+                ui.code?.focus();
+                return false;
+            }
             return await perform(widget, ui, record, 'verify');
         }
         const normalized = normalizePhone(phoneValue(ui.phone));
         const remaining = remainingCooldown(widget, record, normalized);
         if (remaining > 0) {
-            setStatus(widget, ui, `کد را وارد کنید. برای ارسال دوباره، ${formatWait(remaining)} صبر کنید.`);
-            ui.code?.focus();
+            setStatus(
+                widget,
+                ui,
+                record.challenge
+                    ? 'کد ۶ رقمی را وارد کنید.'
+                    : `برای ارسال دوباره، ${formatWait(remaining)} صبر کنید.`,
+                true
+            );
+            if (record.challenge) {
+                ui.code?.focus();
+            }
             return false;
         }
         await perform(widget, ui, record, 'send');
         return false;
     }
 
+    function pageWidget(form, scopeElement) {
+        if (!form) {
+            return null;
+        }
+        const formId = Number(form.dataset.formid);
+        const pageNumber = Number(form.elements.namedItem(`gform_source_page_number_${formId}`)?.value) || 1;
+        const page = scopeElement?.closest?.('.gform_page')
+            || form.querySelector(`#gform_page_${formId}_${pageNumber}`)
+            || form;
+        return page.querySelector('.elingfk');
+    }
+
     async function beforeSubmission(data) {
         if (data.abort || !['submit', 'next'].includes(data.submissionType)) {
             return data;
         }
-        const form = data.form;
-        const formId = Number(form.dataset.formid);
-        const pageNumber = Number(form.elements.namedItem(`gform_source_page_number_${formId}`)?.value) || 1;
-        const page = form.querySelector(`#gform_page_${formId}_${pageNumber}`) || form;
-        const widget = page.querySelector('.elingfk');
+        const widget = pageWidget(data.form);
         if (!widget) {
             return data;
         }
@@ -403,10 +500,21 @@
         if (!ui.proof || ui.proof.value) {
             return data;
         }
+        const record = state(widget);
+        if (record.suppressReplayUntil) {
+            if (Date.now() < record.suppressReplayUntil && (record.challenge || record.busy) && !ui.code?.value.trim()) {
+                record.suppressReplayUntil = 0;
+                data.abort = true;
+                return data;
+            }
+            if (Date.now() >= record.suppressReplayUntil) {
+                record.suppressReplayUntil = 0;
+            }
+        }
         if (!syncLinked(widget, ui)) {
             if (!widget.dataset.phoneInput) {
                 data.abort = true;
-                setStatus(widget, ui, 'شماره موبایل ایران را وارد کنید.');
+                setStatus(widget, ui, 'شماره موبایل معتبر وارد کنید.', true);
                 ui.phone?.focus();
             }
             return data;
@@ -489,10 +597,7 @@
         if (!(form instanceof HTMLFormElement)) {
             return;
         }
-        const formId = Number(form.dataset.formid);
-        const pageNumber = Number(form.elements.namedItem(`gform_source_page_number_${formId}`)?.value) || 1;
-        const page = form.querySelector(`#gform_page_${formId}_${pageNumber}`) || form;
-        const widget = page.querySelector('.elingfk');
+        const widget = pageWidget(form);
         if (!widget) {
             return;
         }
@@ -509,24 +614,114 @@
         });
     }, true);
 
-    function sourceChanged(event) {
+    // WP Rocket Delay JS intercepts userEvents (including click/touch/mouse) and sets
+    // onclick="return false" + data-rocket-onclick until delayed scripts finish.
+    // pointerup is not in userEvents, so we rescue the first tap/click immediately.
+    document.addEventListener('pointerup', (event) => {
+        if (filterRegistered || (event.pointerType === 'mouse' && event.button !== 0)) {
+            return;
+        }
+        const button = event.target instanceof Element ? event.target.closest(forwardButton) : null;
+        if (!button || button.disabled) {
+            return;
+        }
+        const rocketGated = button.hasAttribute('data-rocket-onclick')
+            || /return\s+false/i.test(button.getAttribute('onclick') || '');
+        if (!rocketGated) {
+            return;
+        }
+        const form = button.closest('form');
+        const widget = pageWidget(form, button);
+        if (!widget) {
+            return;
+        }
+        const ui = fields(widget);
+        if (!ui.proof || ui.proof.value) {
+            return;
+        }
+        if (!syncLinked(widget, ui)) {
+            if (!widget.dataset.phoneInput) {
+                setStatus(widget, ui, 'شماره موبایل معتبر وارد کنید.', true);
+                ui.phone?.focus();
+            }
+            return;
+        }
+        const record = state(widget);
+        if (record.busy) {
+            return;
+        }
+        record.suppressReplayUntil = Date.now() + 15000;
+        handleWidgetSubmit(widget, ui).then(verified => {
+            if (verified) {
+                form.requestSubmit ? form.requestSubmit(button) : form.submit();
+            }
+        });
+    });
+
+    function isVisibleFormattedPhone(ui, target) {
+        return Boolean(
+            target?.classList?.contains('gform-phone__input') &&
+            ui.phone?.closest?.('.ginput_container_phone')?.contains(target)
+        );
+    }
+
+    function isSourceInput(widget, ui, target) {
+        if (!target || !(target instanceof Element)) {
+            return false;
+        }
+        if (widget.dataset.phoneInput) {
+            return target === ui.phone || isVisibleFormattedPhone(ui, target) || ui.names.includes(target);
+        }
+        return target === ui.phone;
+    }
+
+    function maybePrewarm(event) {
         const target = event.target;
         const form = target?.form || target?.closest?.('form');
         if (!form) {
             return;
         }
         form.querySelectorAll('.elingfk').forEach(widget => {
+            const record = state(widget);
+            if (record.noncePrewarmed || record.nonceFresh || record.noncePromise) {
+                return;
+            }
             const ui = fields(widget);
-            const isVisibleFormattedPhone = Boolean(
-                target.classList?.contains('gform-phone__input') &&
-                ui.phone?.closest?.('.ginput_container_phone')?.contains(target)
-            );
-            const isPhone = target === ui.phone || isVisibleFormattedPhone;
+            if (!ui.proof || ui.proof.value) {
+                return;
+            }
+            if (isSourceInput(widget, ui, target)) {
+                record.noncePrewarmed = true;
+                prewarmNonce(widget);
+            }
+        });
+    }
+
+    function sourceChanged(event) {
+        const target = event.target;
+        if (event.type === 'input' && target?.matches?.('.elingfk__code input')) {
+            const codeWidget = target.closest('.elingfk');
+            if (codeWidget) {
+                state(codeWidget).suppressReplayUntil = 0;
+            }
+            return;
+        }
+        const form = target?.form || target?.closest?.('form');
+        if (!form) {
+            return;
+        }
+        form.querySelectorAll('.elingfk').forEach(widget => {
+            const ui = fields(widget);
+            const isPhone = target === ui.phone || isVisibleFormattedPhone(ui, target);
             if (!ui.proof || (!isPhone && !ui.names.includes(target))) {
                 return;
             }
             const ready = syncLinked(widget, ui);
             const record = state(widget);
+            if (event.type === 'input' && !record.noncePrewarmed && !record.nonceFresh && !record.noncePromise && !ui.proof.value) {
+                record.noncePrewarmed = true;
+                prewarmNonce(widget);
+            }
             const rawPhone = phoneValue(ui.phone);
             const normalized = normalizePhone(rawPhone);
             const phoneKey = normalized || rawPhone;
@@ -536,6 +731,7 @@
             }
             record.lastPhone = phoneKey;
             record.revision += 1;
+            record.suppressReplayUntil = 0;
             record.controller?.abort();
             record.controller = null;
             if (record.busy) {
@@ -570,6 +766,7 @@
         });
     }
 
+    document.addEventListener('focusin', maybePrewarm);
     document.addEventListener('input', sourceChanged);
     document.addEventListener('change', sourceChanged);
     document.addEventListener('gform/theme/scripts_loaded', registerFilter);

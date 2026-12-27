@@ -12,6 +12,7 @@ final class Store {
 	public const PROOF_TTL = 1800;
 	public const ATTEMPTS = 5;
 	private static bool $ensured = false;
+	private static bool $verified_tables = false;
 
 	public static function activate( $network_wide = false ): void {
 		if ( is_multisite() && $network_wide ) {
@@ -28,7 +29,10 @@ final class Store {
 	public static function maybe_upgrade(): void {
 		if ( get_option( self::DB_VERSION_OPTION ) !== self::DB_VERSION ) {
 			self::install();
-		} elseif ( ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
+			return;
+		}
+		self::$ensured = true;
+		if ( ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
 			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::CLEANUP_HOOK );
 		}
 	}
@@ -38,6 +42,7 @@ final class Store {
 			return;
 		}
 		self::$ensured = true;
+		self::$verified_tables = true;
 		global $wpdb;
 		$challenges = self::table( 'challenges' );
 		$limits = self::table( 'limits' );
@@ -46,6 +51,15 @@ final class Store {
 		if ( ! $has_challenges || ! $has_limits ) {
 			self::install();
 		}
+	}
+
+	private static function recover_tables(): bool {
+		if ( self::$verified_tables ) {
+			return false;
+		}
+		self::$ensured = false;
+		self::ensure_tables();
+		return true;
 	}
 
 	public static function install(): void {
@@ -76,6 +90,7 @@ final class Store {
 
 		update_option( self::DB_VERSION_OPTION, self::DB_VERSION, false );
 		self::$ensured = true;
+		self::$verified_tables = true;
 
 		if ( ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
 			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::CLEANUP_HOOK );
@@ -116,6 +131,9 @@ final class Store {
 			$key
 		) );
 		if ( null === $row && '' !== $wpdb->last_error ) {
+			if ( self::recover_tables() ) {
+				return self::wait_time( $bucket, $maximum );
+			}
 			return -1;
 		}
 		if ( ! $row || (int) $row->expires_at <= $now || (int) $row->hits < $maximum ) {
@@ -138,6 +156,9 @@ final class Store {
 			$key, $expires
 		) );
 		if ( false === $inserted ) {
+			if ( self::recover_tables() ) {
+				return self::reserve( $bucket, $maximum, $duration );
+			}
 			return -1;
 		}
 		if ( 1 === $inserted ) {
@@ -151,6 +172,9 @@ final class Store {
 			$now, $now, $expires, $key, $now, $maximum
 		) );
 		if ( false === $updated ) {
+			if ( self::recover_tables() ) {
+				return self::reserve( $bucket, $maximum, $duration );
+			}
 			return -1;
 		}
 		if ( 1 === $updated ) {
@@ -158,6 +182,9 @@ final class Store {
 		}
 		$until = $wpdb->get_var( $wpdb->prepare( "SELECT expires_at FROM $table WHERE limit_key = %s", $key ) );
 		if ( null === $until && '' !== $wpdb->last_error ) {
+			if ( self::recover_tables() ) {
+				return self::reserve( $bucket, $maximum, $duration );
+			}
 			return -1;
 		}
 		return $until ? max( 1, (int) $until - $now ) : 60;
@@ -188,6 +215,9 @@ final class Store {
 			),
 			array( '%s', '%s', '%s', '%d' )
 		);
+		if ( 1 !== $inserted && ( false === $inserted || '' !== $wpdb->last_error ) && self::recover_tables() ) {
+			return self::create( $scope, $code );
+		}
 		return 1 === $inserted ? $token : '';
 	}
 

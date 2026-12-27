@@ -297,7 +297,7 @@ final class Mobile_Field extends \GF_Field {
 					</div>
 				</div>
 			</template>
-			<div id="<?php echo esc_attr( $status_id ); ?>" class="elingfk__status<?php echo $verified ? ' elingfk__status--visible' : ''; ?>" role="status" aria-live="polite" tabindex="-1"><?php echo $verified ? 'شماره موبایل تأیید شد.' : ''; ?></div>
+			<div id="<?php echo esc_attr( $status_id ); ?>" class="elingfk__status<?php echo $verified ? ' elingfk__status--visible' : ''; ?>" role="status" aria-live="polite" tabindex="-1"><?php echo $verified ? 'شماره تأیید شد.' : ''; ?></div>
 			<noscript>برای دریافت و تأیید کد پیامکی، جاوااسکریپت مرورگر را فعال کنید.</noscript>
 		</div>
 		<?php

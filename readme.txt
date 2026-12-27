@@ -1,5 +1,5 @@
 === kavenegarOTP-gravityforms-addon ===
-Stable tag: 1.0.10
+Stable tag: 1.0.11
 Requires at least: 6.5
 Requires PHP: 7.4
 License: GPL-3.0-or-later
